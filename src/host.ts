@@ -37,7 +37,11 @@ export interface FocusedTextarea {
   insertText(text: string): void;
   deleteRange(startLine: number, startCol: number, endLine: number, endCol: number): void;
   submit(): boolean;
-  readonly editBuffer?: { offsetToPosition?(offset: number): { row: number; col: number } | null };
+  readonly editBuffer?: {
+    offsetToPosition?(offset: number): { row: number; col: number } | null;
+    getTextRange?(startOffset: number, endOffset: number): string;
+    measureText?(text: string): number;
+  };
 }
 
 export interface HostContext {

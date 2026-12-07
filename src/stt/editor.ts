@@ -43,26 +43,36 @@ function replaceRange(t: FocusedTextarea, start: number, end: number, text: stri
 
 /** Insert at the cursor with a separating space when needed. */
 export function insertAtCursor(t: FocusedTextarea, text: string): void {
-  const before = t.plainText.slice(0, t.cursorOffset);
+  const before = prefixAt(t, t.cursorOffset);
   t.insertText(needsLeadingSpace(before, text) ? ` ${text}` : text);
 }
 
+function prefixAt(t: FocusedTextarea, offset: number): string {
+  return t.editBuffer?.getTextRange?.(0, offset) ?? t.plainText.slice(0, offset);
+}
+
 export function replaceAll(t: FocusedTextarea, text: string): void {
-  replaceRange(t, 0, t.plainText.length, text);
+  // The end is an editor offset (display cells), not a string length.
+  const end = t.editBuffer?.measureText?.(t.plainText) ?? t.plainText.length;
+  replaceRange(t, 0, end, text);
 }
 
 export function createLiveSpan(t: FocusedTextarea, onDetach?: (why: string) => void): LiveSpan {
-  const anchor = Math.max(0, Math.min(t.cursorOffset, t.plainText.length));
-  const before = t.plainText.slice(0, anchor);
-  const after = t.plainText.slice(anchor);
+  const anchor = t.cursorOffset;
+  const before = prefixAt(t, anchor);
+  const after = t.plainText.slice(before.length);
   const pad = needsLeadingSpace(before, "x") ? " " : "";
+  let end = anchor;
   let written = "";
   let detached = false;
 
   const intact = (): boolean => {
     if (t.isDestroyed) return false;
     try {
-      return t.plainText === before + written + after;
+      return (
+        t.plainText === before + written + after &&
+        (t.editBuffer?.getTextRange?.(anchor, end) ?? written) === written
+      );
     } catch {
       return false;
     }
@@ -91,7 +101,9 @@ export function createLiveSpan(t: FocusedTextarea, onDetach?: (why: string) => v
       const next = text ? pad + text : "";
       if (next === written) return true;
       try {
-        replaceRange(t, anchor, anchor + written.length, next);
+        replaceRange(t, anchor, end, next);
+        // OpenTUI offsets count display cells, not JavaScript string units.
+        end = t.cursorOffset;
         written = next;
         return true;
       } catch {
@@ -102,7 +114,8 @@ export function createLiveSpan(t: FocusedTextarea, onDetach?: (why: string) => v
     remove() {
       if (detached || !written || !intact()) return;
       try {
-        replaceRange(t, anchor, anchor + written.length, "");
+        replaceRange(t, anchor, end, "");
+        end = anchor;
         written = "";
       } catch {}
     },
