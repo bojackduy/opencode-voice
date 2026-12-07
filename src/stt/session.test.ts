@@ -12,6 +12,7 @@ import {
   type FakeMic,
 } from "../testing/fakes.ts";
 import type { MicError, StreamingPartial } from "../types.ts";
+import { cleanTranscript, isLikelyHallucination } from "./filter.ts";
 import { createSttMachine, type StreamingFactoryInput, type StreamingHandle } from "./session.ts";
 
 interface FakeStream extends Omit<StreamingHandle, "paused"> {
@@ -108,8 +109,8 @@ function harness(
     },
     wrapPcm,
     pcmRms,
-    cleanTranscript: (x) => x.trim(),
-    isHallucination: (x) => x === "you",
+    cleanTranscript,
+    isHallucination: isLikelyHallucination,
     llm,
     prompts: {
       normalize: "NORM",
@@ -165,6 +166,19 @@ describe("batch dictation", () => {
     await flush();
     expect(h.field?.submits).toBe(1);
     expect(h.machine.view().last?.message).toBe("Sent");
+  });
+
+  test("a real dictation with a whisper outro at the end is inserted, not dropped", async () => {
+    const said =
+      "Fix the failing test in the session file and run it again. Thank you for watching.";
+    const h = harness({ results: [said], normalize: "off", field: fakeTextarea("Draft:") });
+    h.machine.toggle();
+    await flush();
+    h.mics[0]?.push(pcm(1000));
+    h.machine.toggle();
+    await flush();
+    expect(h.field?.plainText).toBe(`Draft: ${said}`);
+    expect(h.machine.view().last?.kind).toBe("ok");
   });
 
   test("silence is reported as no speech, never transcribed", async () => {
@@ -313,6 +327,73 @@ describe("streaming dictation", () => {
     expect(h.field?.plainText).toBe("note: final text");
     expect(h.machine.view().phase.kind).toBe("idle");
     expect(h.llm.requests.length).toBe(0); // normalize "batch" skips live
+  });
+
+  test.each(["", "[BLANK_AUDIO]", "Thank you for watching, see you."])(
+    "keeps the live dictation beside the draft when the final decode is %p",
+    async (final) => {
+      const field = fakeTextarea("Draft:\ncheck the logs.");
+      const h = harness({ mode: "streaming", field, autoSubmit: true, normalize: "all" });
+      h.machine.toggle();
+      await flush();
+      const stream = h.streams[0];
+      stream?.emit({ stable: "then", tentative: "run the tests" });
+      expect(field.plainText).toBe("Draft:\ncheck the logs. then run the tests");
+      stream?.emit({ stable: "", tentative: "Thank you for watching, see you." });
+      if (stream) stream.finishWith = final;
+
+      h.machine.finish();
+      await flush();
+
+      expect(field.plainText).toBe("Draft:\ncheck the logs. then run the tests");
+      expect(field.submits).toBe(0);
+      expect(h.machine.view().last?.message).toContain("used live transcript");
+    },
+  );
+
+  test("the final text wins when it is a real dictation with an outro at the end", async () => {
+    const final = "then run the session tests and restart the voice node. Thank you for watching.";
+    const field = fakeTextarea("Draft: check the logs.");
+    const h = harness({ mode: "streaming", field });
+    h.machine.toggle();
+    await flush();
+    const stream = h.streams[0];
+    stream?.emit({ stable: "then run the", tentative: "session tests" });
+    if (stream) stream.finishWith = final;
+    h.machine.finish();
+    await flush();
+    expect(field.plainText).toBe(`Draft: check the logs. ${final}`);
+    expect(h.machine.view().last).toMatchObject({
+      kind: "ok",
+      message: `Inserted ${final.length} chars`,
+    });
+  });
+
+  test("the live preview keeps up when real talk uses outro words", async () => {
+    const field = fakeTextarea("");
+    const h = harness({ mode: "streaming", field });
+    h.machine.toggle();
+    await flush();
+    const stream = h.streams[0];
+    stream?.emit({ stable: "The plugin should subscribe to the session events.", tentative: "" });
+    const later =
+      "The plugin should subscribe to the session events. Then post the result in the team channel";
+    stream?.emit({ stable: later, tentative: "" });
+    expect(field.plainText).toBe(later);
+  });
+
+  test("reports no speech when neither pass has usable text and keeps the draft", async () => {
+    const field = fakeTextarea("keep this draft");
+    const h = harness({ mode: "streaming", field });
+    h.machine.toggle();
+    await flush();
+    const stream = h.streams[0];
+    stream?.emit({ stable: "", tentative: "Thank you for watching, see you." });
+    if (stream) stream.finishWith = "you";
+    h.machine.finish();
+    await flush();
+    expect(field.plainText).toBe("keep this draft");
+    expect(h.machine.view().last?.message).toBe("No speech detected");
   });
 
   test("normalize all cleans live dictation too", async () => {

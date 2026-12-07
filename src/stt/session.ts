@@ -257,6 +257,11 @@ export function createSttMachine(deps: SttDeps): SttMachine {
 
   const purposeOf = (): Purpose => ("purpose" in phase ? phase.purpose : "dictate");
 
+  function usableTranscript(text: string): string {
+    const cleaned = deps.cleanTranscript(text);
+    return cleaned && !deps.isHallucination(cleaned) ? cleaned : "";
+  }
+
   // ------------------------------------------------------------- start
 
   function start(purpose: Purpose): void {
@@ -373,7 +378,8 @@ export function createSttMachine(deps: SttDeps): SttMachine {
       language: settings.language(),
       onPartial: (p) => {
         if (myOp !== op || finishing) return;
-        const text = `${p.stable} ${p.tentative}`.replace(/\s+/g, " ").trim();
+        const text = usableTranscript(`${p.stable} ${p.tentative}`);
+        if (!text) return;
         partial = text;
         // Corrections are merged at the end; only dictation writes live.
         if (purpose === "dictate" && span && !span.detached) span.set(text);
@@ -487,8 +493,11 @@ export function createSttMachine(deps: SttDeps): SttMachine {
     rawIn: string,
     normalize: boolean,
   ): Promise<void> {
-    const raw = deps.cleanTranscript(rawIn);
-    if (!raw || deps.isHallucination(raw)) {
+    const finalText = usableTranscript(rawIn);
+    const raw = finalText || (purpose === "dictate" ? partial : "");
+    if (!raw) {
+      if (rawIn.trim())
+        logger.log("stt", `transcript rejected as non-speech (${rawIn.length} chars)`);
       span?.remove();
       end();
       result("empty", "No speech detected");
@@ -501,9 +510,16 @@ export function createSttMachine(deps: SttDeps): SttMachine {
       return;
     }
 
+    const recovered = !finalText;
     let text = raw;
-    let note = "";
-    if (normalize && deps.llm.configured) {
+    let note = recovered ? " (used live transcript)" : "";
+    if (recovered) {
+      logger.log(
+        "stt",
+        `final transcript rejected (${rawIn.length} chars); keeping ${raw.length} live chars`,
+      );
+    }
+    if (!recovered && normalize && deps.llm.configured) {
       setPhase({ kind: "normalizing", purpose, since: clock.now() });
       try {
         const context =
@@ -533,7 +549,7 @@ export function createSttMachine(deps: SttDeps): SttMachine {
       if (myOp !== op) return;
     }
 
-    const submit = settings.autoSubmit();
+    const submit = !recovered && settings.autoSubmit();
     const outcome = await put(text, submit);
     if (myOp !== op) return;
     lastInserted = text;

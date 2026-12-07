@@ -44,21 +44,35 @@ function normalize(text: string): string {
     .trim();
 }
 
+/** Real words needed beside an outro phrase before the transcript counts as speech. */
+const MIN_REAL_WORDS = 8;
+
+/** A long outro phrase, or "subscribe" together with "channel", in this sentence. */
+function hasOutroPhrase(t: string): boolean {
+  if (KNOWN_HALLUCINATIONS.some((k) => k.split(" ").length >= 3 && t.includes(k))) return true;
+  return /subscribe/.test(t) && /(kenh|channel|ghien)/.test(t);
+}
+
 /**
  * True when the transcript is empty or looks like a whisper hallucination.
- * Short entries ("you", "thank you") only match the WHOLE transcript;
- * substring matching applies to entries of 3+ words only, so real dictation
- * like "can you fix the test" survives.
+ * Short entries ("you", "thank you") only match the WHOLE transcript. An
+ * outro phrase is judged per sentence: whisper adds one on trailing silence,
+ * and real talk says "subscribe" and "channel" too, so it drops the
+ * transcript only when little else was said beside it.
  */
 export function isLikelyHallucination(text: string): boolean {
   const t = normalize(text);
   if (!t) return true;
-  const hit = KNOWN_HALLUCINATIONS.some(
-    (k) => t === k || (k.split(" ").length >= 3 && t.includes(k)),
-  );
-  if (hit) return true;
-  if (/subscribe/.test(t) && /(kenh|channel|ghien)/.test(t)) return true;
+  if (KNOWN_HALLUCINATIONS.includes(t)) return true;
   // Very short outputs on silence that mention outro words.
   if (t.split(" ").length <= 3 && /subscribe|kenh|watching/.test(t)) return true;
-  return false;
+  let outro = false;
+  let realWords = 0;
+  for (const sentence of text.split(/(?<=[.!?…])\s+/)) {
+    const s = normalize(sentence);
+    if (!s) continue;
+    if (hasOutroPhrase(s)) outro = true;
+    else realWords += s.split(" ").length;
+  }
+  return outro && realWords < MIN_REAL_WORDS;
 }

@@ -43,4 +43,29 @@ describe("isLikelyHallucination", () => {
   ])("keeps real dictation %p", (text) => {
     expect(isLikelyHallucination(text)).toBe(false);
   });
+
+  // Whisper adds an outro on trailing silence; real talk also uses these words.
+  const real = "Fix the failing test in the session file and run it again.";
+  test.each([
+    `${real} Thank you for watching.`,
+    `${real} Cảm ơn các bạn đã xem.`,
+    `Thanks for watching! ${real}`,
+    `The plugin should subscribe to the session events. ${real} Then post the result in the team channel.`,
+    `The plugin must subscribe to the events channel. ${real}`,
+  ])("keeps a real dictation that holds an outro phrase %p", (text) => {
+    expect(isLikelyHallucination(text)).toBe(false);
+  });
+
+  test.each([
+    "Thank you for watching. See you next time.",
+    "Thanks for watching! Please subscribe.",
+    "Run it. Thank you for watching.",
+    "Hãy subscribe cho kênh Ghiền Mì Gõ Để không bỏ lỡ những video hấp dẫn Hãy subscribe cho kênh Ghiền Mì Gõ Để không bỏ lỡ những video hấp dẫn",
+  ])("still drops an outro with little else beside it %p", (text) => {
+    expect(isLikelyHallucination(text)).toBe(true);
+  });
+
+  test("a polite opening is not an outro", () => {
+    expect(isLikelyHallucination("Thank you. Now run the build.")).toBe(false);
+  });
 });
