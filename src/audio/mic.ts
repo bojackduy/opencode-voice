@@ -213,7 +213,7 @@ export async function openMic(cfg: MicConfig, deps: MicDeps = {}): Promise<MicSt
       cfg.zeroHint ??
       (remote
         ? `Unmute the microphone on ${cfg.label ?? "the device"}`
-        : "Check that the input is not muted and the terminal has microphone permission"),
+        : "Check that the input is not muted. On macOS the app that launched this process (terminal, or whatever started the voice node) needs Microphone access in System Settings → Privacy & Security"),
     label,
     hint,
     device: cfg.label ?? "the phone",
@@ -295,14 +295,16 @@ function createStream(child: ChildProc, o: StreamOpts): MicStream {
   }
 
   // A device that streams pure digital silence is being blocked (Android
-  // silences background apps' microphones; a muted input does the same).
+  // silences background apps' microphones; a muted input does the same; macOS
+  // does it to a process without Microphone access). sox dithers its output,
+  // so that silence arrives as samples of -1, 0 and 1, not as pure zeros.
   let zeroBytes = 0;
   let sawSignal = false;
   const ZERO_LIMIT = o.sampleRate * 2 * 3; // 3 s
   function checkZeros(buf: Buffer): void {
     if (sawSignal || error) return;
     for (let i = 0; i + 1 < buf.length; i += 2) {
-      if (buf.readInt16LE(i) !== 0) {
+      if (Math.abs(buf.readInt16LE(i)) > 1) {
         sawSignal = true;
         return;
       }

@@ -103,6 +103,13 @@ mic of background apps and with the screen off (the mic then streams pure
 zeros, which the plugin reports); a phone hearing its own speaker is heavily
 attenuated by echo cancellation.
 
+macOS ties microphone access to the app that launched a process. A voice node
+started from a terminal with Microphone access records fine; one started by a
+background service (a login item, a session manager running as a user
+service) gets digital silence. `sox` dithers it into samples of -1, 0 and 1.
+The plugin reports this after 3 s ("The microphone sends only silence"): start
+the node again from an app that has Microphone access.
+
 ## LLM
 
 Clean-up (`/stt-normalize`), Fix and reply preparation use, in order: explicit

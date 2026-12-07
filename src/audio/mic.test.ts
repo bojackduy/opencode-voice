@@ -430,6 +430,20 @@ describe("blocked microphone", () => {
     ]);
   });
 
+  test("sox dither on a blocked macOS mic (samples of -1, 0, 1) is still silence", async () => {
+    const { sp, deps } = setup();
+    const mic = await openMic({ kind: "local", sampleRate: 16000 }, deps);
+    const errs: string[] = [];
+    mic.onError((e) => errs.push(`${e.code}|${e.message}|${e.hint}`));
+    const dither = Buffer.alloc(16000);
+    for (let i = 0; i < dither.length; i += 8) dither.writeInt16LE(i % 16 ? 1 : -1, i);
+    for (let i = 0; i < 6; i++) sp.last().stdout.write(dither); // 3 s
+    await tick();
+    expect(errs.length).toBe(1);
+    expect(errs[0]).toContain("NO_AUDIO|The microphone sends only silence");
+    expect(errs[0]).toContain("Microphone access");
+  });
+
   test("any real sample means the mic works: no false alarm later", async () => {
     const { sp, deps } = setup();
     const mic = await openMic({ kind: "local", sampleRate: 16000 }, deps);
