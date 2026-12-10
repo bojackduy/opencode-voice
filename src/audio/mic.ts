@@ -213,7 +213,7 @@ export async function openMic(cfg: MicConfig, deps: MicDeps = {}): Promise<MicSt
       cfg.zeroHint ??
       (remote
         ? `Unmute the microphone on ${cfg.label ?? "the device"}`
-        : "Check that the input is not muted. On macOS the app that launched this process (terminal, or whatever started the voice node) needs Microphone access in System Settings → Privacy & Security"),
+        : "Check that the input is not muted. On macOS, enable Microphone access for OpenCode Voice Node (or your terminal) in System Settings → Privacy & Security"),
     label,
     hint,
     device: cfg.label ?? "the phone",

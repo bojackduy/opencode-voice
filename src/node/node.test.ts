@@ -15,7 +15,7 @@ import {
 } from "./devices.ts";
 import { createHub, HubError, type RunResult } from "./hub.ts";
 import { isLoopback, isTailnetIp } from "./server.ts";
-import { tailnetCandidates } from "./client.ts";
+import { discoverNode, tailnetCandidates } from "./client.ts";
 
 const CTX = { sshConfig: "/cfg/ssh_config", sampleRate: 16000 };
 const MAC: DeviceConfig = { id: "mac", label: "Mac", kind: "local" };
@@ -433,6 +433,19 @@ describe("network helpers", () => {
     });
     expect(tailnetCandidates(status).sort()).toEqual(["100.67.7.5", "100.75.30.92"]);
     expect(tailnetCandidates("not json")).toEqual([]);
+  });
+
+  test("host retains its endpoint so it can retry a node that is not ready at startup", async () => {
+    let launches = 0;
+    const url = await discoverNode("host", {
+      fetch: async () => new Response(null, { status: 503 }),
+      startDaemon: () => {
+        launches += 1;
+      },
+      sleep: async () => {},
+    });
+    expect(launches).toBe(1);
+    expect(url).toBe("http://127.0.0.1:47800");
   });
 
   test("node config: devices validated, local added, defaults", () => {

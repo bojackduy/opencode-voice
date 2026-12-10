@@ -22,6 +22,7 @@ import type {
 import { SynthError, clampRate, errorMessage } from "../types.ts";
 import { stateDir } from "./config.ts";
 import type { DeviceStatus } from "./hub.ts";
+import { startMacNode } from "./macos.ts";
 export type { DeviceStatus };
 
 export const DEFAULT_NODE_PORT = 47800;
@@ -527,7 +528,7 @@ export type NodeMode = "off" | "auto" | "host" | string;
 export interface DiscoverDeps extends ClientDeps {
   /** `tailscale status --json` output, or null when unavailable. */
   readonly tailscaleStatus?: () => Promise<string | null>;
-  readonly startDaemon?: () => void;
+  readonly startDaemon?: () => void | Promise<void>;
   readonly sleep?: (ms: number) => Promise<void>;
 }
 
@@ -563,13 +564,14 @@ export async function discoverNode(
   const local = `http://127.0.0.1:${DEFAULT_NODE_PORT}`;
   if (await fetchInfo(local, deps, 800)) return local;
   if (mode === "host") {
-    deps.startDaemon?.();
+    await deps.startDaemon?.();
     const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
     for (let i = 0; i < 40; i++) {
       await sleep(250);
       if (await fetchInfo(local, deps, 800)) return local;
     }
-    return null;
+    // The desktop may not have logged in yet. Keep the endpoint so startup can be retried.
+    return local;
   }
   const status = await deps.tailscaleStatus?.();
   if (!status) return null;
@@ -580,15 +582,22 @@ export async function discoverNode(
   return found.find((u) => u !== null) ?? null;
 }
 
-/** Start `bun src/node/main.ts` detached (survives OpenCode exiting). */
-export function startNodeDaemon(logger?: Logger): void {
+/** Start the voice node independently of OpenCode. */
+export async function startNodeDaemon(logger?: Logger): Promise<void> {
   const main = fileURLToPath(new URL("./main.ts", import.meta.url));
   const dir = stateDir();
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const out = fs.openSync(path.join(dir, "node.out"), "a", 0o600);
+  const output = path.join(dir, "node.out");
   const bun = typeof Bun !== "undefined" ? Bun.which("bun") : null;
   // Inside OpenCode (a compiled Bun binary) BUN_BE_BUN=1 turns it into the bun CLI.
   const cmd = bun ?? process.execPath;
+  if (process.platform === "darwin") {
+    fs.closeSync(fs.openSync(output, "a", 0o600));
+    await startMacNode({ runtime: cmd, entry: main, output, embedded: !bun });
+    logger?.log("node-client", "requested OpenCode Voice Node app", "info");
+    return;
+  }
+  const out = fs.openSync(output, "a", 0o600);
   const env = bun ? process.env : { ...process.env, BUN_BE_BUN: "1" };
   const child = spawn(cmd, [main], { detached: true, stdio: ["ignore", out, out], env });
   child.unref();

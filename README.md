@@ -81,6 +81,10 @@ OpenCode on ... ──┘    (engine host: Mac) └── mic + speaker: Phone (
 Setup on the engine host (plugin option `"voiceNode": "host"` starts the node
 automatically and restarts it if it dies):
 
+On macOS, sign in to the desktop and allow **OpenCode Voice Node** to use the
+microphone when prompted. The plugin builds this app once using the Xcode
+Command Line Tools. The same app starts the node when you use OpenCode over SSH.
+
 `~/.config/opencode-voice/node.json`
 
 ```json

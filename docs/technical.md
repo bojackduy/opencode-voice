@@ -103,12 +103,17 @@ mic of background apps and with the screen off (the mic then streams pure
 zeros, which the plugin reports); a phone hearing its own speaker is heavily
 attenuated by echo cancellation.
 
-macOS ties microphone access to the app that launched a process. A voice node
-started from a terminal with Microphone access records fine; one started by a
-background service (a login item, a session manager running as a user
-service) gets digital silence. `sox` dithers it into samples of -1, 0 and 1.
-The plugin reports this after 3 s ("The microphone sends only silence"): start
-the node again from an app that has Microphone access.
+On macOS, `voiceNode: "host"` opens **OpenCode Voice Node.app** in the logged-in
+desktop session. The app launches the Bun daemon and owns its Microphone
+permission even when the plugin runs over SSH. The first launch uses the Xcode
+Command Line Tools to build the app in `~/Library/Application Support/opencode-voice/`.
+If OpenCode starts before desktop login, it keeps retrying the node. Plugin
+updates reuse the app and its permission. If access was denied, turn it on in
+System Settings → Privacy & Security → Microphone.
+
+For a manually managed node, run `bun src/node/main.ts` from a terminal with
+Microphone access and point `voiceNode` at its URL. The plugin flags a muted
+or blocked input after 3 seconds, including `sox`'s near-zero samples.
 
 ## LLM
 

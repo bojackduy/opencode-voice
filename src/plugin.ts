@@ -102,13 +102,20 @@ export async function setupPlugin(
   // of every device; it routes audio to whichever device you are using.
   let nodeUrl: string | null = null;
   let nodeInfo: NodeInfo | null = null;
+  let lastRestart = 0;
   const clientName = `${os.hostname().split(".")[0]}:opencode`;
+  const startDaemon = (): Promise<void> => {
+    lastRestart = Date.now();
+    return startNodeDaemon(logger).catch((err: unknown) =>
+      logger.log("node-client", `voice node launch failed: ${errorMessage(err)}`, "warn"),
+    );
+  };
   const nodeReady: Promise<string | null> = discoverNode(options.voiceNode, {
     tailscaleStatus: async () => {
       const r = await defaultRun("tailscale", ["status", "--json"], 4000);
       return r.code === 0 ? r.stdout : null;
     },
-    startDaemon: () => startNodeDaemon(logger),
+    startDaemon,
   })
     .catch(() => null)
     .then((u) => {
@@ -117,15 +124,13 @@ export async function setupPlugin(
       if (u) void refreshNode();
       return u;
     });
-  let lastRestart = 0;
   async function refreshNode(): Promise<void> {
     if (!nodeUrl) return;
     const info = await fetchInfo(nodeUrl, {}, 2000);
     if (!info && options.voiceNode === "host" && Date.now() - lastRestart > 30_000) {
       // This machine is the engine host: bring the node back if it died.
-      lastRestart = Date.now();
       logger.log("plugin", "voice node not answering — restarting it", "warn");
-      startNodeDaemon(logger);
+      void startDaemon();
     }
     const before = nodeInfo ? `${nodeInfo.home.id}|${nodeInfo.pinned}` : "";
     nodeInfo = info;
