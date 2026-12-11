@@ -63,6 +63,32 @@ export function parseWav(buf: Buffer): WavInfo | null {
   return null;
 }
 
+/** Silence inserted between clips when stitching a finished reply into one WAV. */
+export const CLIP_GAP_MS = 120;
+
+/**
+ * Join same-format mono s16 WAV clips into one continuous WAV, with a short
+ * silence between clips. Null when any clip is unreadable or formats differ
+ * (callers keep playing clip by clip then).
+ */
+export function concatWavs(wavs: readonly Buffer[], gapMs = CLIP_GAP_MS): Buffer | null {
+  if (wavs.length === 0) return null;
+  const parts: Buffer[] = [];
+  let format: { sampleRate: number; channels: number; bits: number } | null = null;
+  for (const wav of wavs) {
+    const info = parseWav(wav);
+    if (!info || info.channels !== 1 || info.bits !== 16) return null;
+    if (!format) format = info;
+    else if (info.sampleRate !== format.sampleRate) return null;
+    const usable = info.data.length - (info.data.length % 2);
+    if (parts.length > 0 && gapMs > 0) {
+      parts.push(Buffer.alloc(Math.round((format.sampleRate * gapMs) / 1000) * 2));
+    }
+    parts.push(info.data.subarray(0, usable));
+  }
+  return wrapPcm(Buffer.concat(parts), (format as WavInfo).sampleRate);
+}
+
 /** Duration in seconds from the real data length, or null when unreadable. */
 export function wavDurationSec(buf: Buffer): number | null {
   const info = parseWav(buf);

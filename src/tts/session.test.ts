@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { wavDurationSec, wrapPcm } from "../audio/wav.ts";
 import { createSettings, memoryKv, parseOptions } from "../config.ts";
 import { fakeLlm, fakePlayer, fakeSynth, flush } from "../testing/fakes.ts";
 import { SynthError, type SpeechSegment, type SynthName } from "../types.ts";
@@ -47,7 +48,7 @@ function harness(
     mergeForEngine: (segs) => segs,
     synth: (n: SynthName) => (n === "vieneu" ? vieneu : piper),
     player,
-    clipDuration: () => 2,
+    clipDuration: (wav: Buffer) => wavDurationSec(wav) ?? 2,
     isRecording: () => o.recording === true,
   });
   return {
@@ -153,6 +154,24 @@ describe("tts machine", () => {
     await flush();
     expect(h.machine.replay()).toBe(true);
     expect(h.player.plays.map(String)).toEqual(["vieneu:One.", "vieneu:One."]);
+  });
+
+  test("a finished reply is stitched into one clip for replay", async () => {
+    const h = harness({
+      vieneu: async (seg) => wrapPcm(Buffer.alloc(seg.text.includes("Xin") ? 32000 : 64000), 16000),
+    });
+    h.machine.toggle();
+    await flush();
+    h.player.finish();
+    await flush();
+    h.player.finish();
+    await flush();
+    expect(h.machine.view().phase.kind).toBe("idle");
+    const plays = h.player.plays.length;
+    expect(h.machine.replay()).toBe(true);
+    await flush();
+    expect(h.player.plays.length).toBe(plays + 1);
+    expect(wavDurationSec(h.player.plays.at(-1) as Buffer)).toBeCloseTo(3.12, 6);
   });
 
   test("auto-read speaks each reply once, skips other sessions, waits while dictating", async () => {
@@ -348,6 +367,18 @@ describe("speed and seeking", () => {
     h.player.finish();
     await flush();
     expect(String(h.player.plays.at(-1))).toBe("vieneu:Hello world.");
+  });
+
+  test("repeated seeks accumulate while a cross-part jump is pending", async () => {
+    const h = harness({ reply: "One. Two. Three." });
+    h.machine.toggle();
+    await flush();
+    h.player.pos = 1.5;
+    h.machine.seekBy(1); // pending jump: part 2 at 0.5
+    h.machine.seekBy(1); // again before the jump lands: part 2 at 1.5
+    await flush();
+    expect(h.player.plays.map(String)).toEqual(["vieneu:One.", "vieneu:Two."]);
+    expect(h.player.seeks.at(-1)).toBe(1.5);
   });
 
   test("rewinding while paused stays paused", async () => {

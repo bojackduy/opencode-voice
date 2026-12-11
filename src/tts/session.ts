@@ -4,6 +4,7 @@
 // detail (logged, and shown in /voice-status).
 // One operation id guards every async step; stop/new speech invalidates the
 // old one so stale audio can never play or clear the status line.
+import { CLIP_GAP_MS, concatWavs } from "../audio/wav.ts";
 import type { Host } from "../host.ts";
 import type { Settings } from "../config.ts";
 import type { Llm, Logger, Player, SpeechSegment, Synth, SynthName } from "../types.ts";
@@ -211,6 +212,8 @@ export function createTtsMachine(deps: TtsDeps): TtsMachine {
     readonly durs: number[];
     /** Expected number of parts while synthesis runs (for the "2/3" label). */
     readonly expected: number;
+    /** True once a finished playlist has been stitched into one clip (or could not be). */
+    merged: boolean;
     finished: boolean;
     error: unknown;
     add(wavs: Buffer[]): void;
@@ -231,6 +234,7 @@ export function createTtsMachine(deps: TtsDeps): TtsMachine {
       clips,
       durs: clips.map((c) => deps.clipDuration(c)),
       expected,
+      merged: clips.length <= 1,
       finished,
       error: null,
       add(wavs) {
@@ -275,6 +279,19 @@ export function createTtsMachine(deps: TtsDeps): TtsMachine {
         if (idx >= list.clips.length && !list.finished) {
           await list.wait(idx);
           if (myOp !== op) return;
+        }
+        // Once every part is synthesized, stitch them into one continuous clip
+        // so later boundaries and seeks do not restart the player per part.
+        if (list.finished && !list.merged && list.clips.length > 1 && idx < list.clips.length) {
+          list.merged = true;
+          const merged = concatWavs(list.clips);
+          if (merged) {
+            const at = startOf(list, idx) + offset + idx * (CLIP_GAP_MS / 1000);
+            list.clips.splice(0, list.clips.length, merged);
+            list.durs.splice(0, list.durs.length, deps.clipDuration(merged));
+            idx = 0;
+            offset = at;
+          }
         }
         const wav = list.clips[idx];
         if (!wav) {
@@ -409,7 +426,11 @@ export function createTtsMachine(deps: TtsDeps): TtsMachine {
     seekBy(deltaSec) {
       if ((phase.kind !== "playing" && phase.kind !== "paused") || !current) return false;
       const { list, idx } = current;
-      const from = startOf(list, idx) + player.positionSec();
+      // A jump that has not landed yet is the position the user is skipping
+      // from, so repeated seeks accumulate instead of re-targeting the stale clip.
+      const from = jump
+        ? startOf(list, Math.min(jump.idx, list.durs.length)) + jump.offset
+        : startOf(list, idx) + player.positionSec();
       const total = totalOf(list);
       const target = Math.max(0, from + deltaSec);
       // Find the part that holds `target` on the whole-reply timeline.
@@ -424,7 +445,7 @@ export function createTtsMachine(deps: TtsDeps): TtsMachine {
         "tts",
         `seek ${deltaSec > 0 ? "+" : ""}${deltaSec}s: part ${idx + 1} at=${fmt(from)} → ${i < list.durs.length ? `part ${i + 1} offset=${fmt(offset)}` : list.finished ? "end" : `part ${i + 1} (not synthesized yet) from start`} at=${fmt(Math.min(target, total))}/${fmt(total)}${list.finished ? "" : "+"}`,
       );
-      if (i === idx) return player.seek(offset);
+      if (!jump && i === idx) return player.seek(offset);
       if (i >= list.durs.length && list.finished) {
         // Past the end of the reply: finish the current part and stop there.
         jump = { idx: list.durs.length, offset: 0 };

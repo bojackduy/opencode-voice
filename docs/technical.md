@@ -151,7 +151,9 @@ reply ─▶ tts/session.ts ─▶ tts/text.ts (markdown → speech, vi/en parts
 - Speed uses `sox tempo -s` locally and `ffmpeg atempo` for the phone, so the
   voice keeps its pitch; changing speed or skipping respawns the player at the
   current position. Skipping back past the start of a part continues in the
-  previous part.
+  previous part. Once synthesis finishes, the parts are stitched into one WAV
+  (120 ms between clips) so the rest of the reply — and any replay — plays and
+  seeks as a single clip instead of restarting the player at every part.
 - Auto-read speaks a reply once, only in the TUI showing that session, and
   waits while you are dictating.
 

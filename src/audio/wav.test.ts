@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseWav, pcmRms, wavDurationSec, wrapPcm } from "./wav.ts";
+import { concatWavs, parseWav, pcmRms, wavDurationSec, wrapPcm } from "./wav.ts";
 
 function pcmOf(samples: number[]): Buffer {
   const b = Buffer.alloc(samples.length * 2);
@@ -56,6 +56,21 @@ describe("wav", () => {
 
   test("wavDurationSec uses real data length", () => {
     expect(wavDurationSec(wrapPcm(Buffer.alloc(32000), 16000))).toBe(1);
+  });
+
+  test("concatWavs stitches clips with a short silence and rejects mixed formats", () => {
+    const a = wrapPcm(pcmOf([100, -100]), 16000);
+    const b = wrapPcm(pcmOf([200]), 16000);
+    const joined = concatWavs([a, b], 100);
+    expect(joined).not.toBeNull();
+    const info = parseWav(joined as Buffer);
+    expect(info?.sampleRate).toBe(16000);
+    expect(info?.data.length).toBe(pcmOf([100, -100]).length + 3200 + 2);
+    expect(info?.data.readInt16LE(4)).toBe(0); // the gap is silence
+    expect(info?.data.readInt16LE(info?.data.length - 2)).toBe(200);
+    expect(concatWavs([a, wrapPcm(Buffer.alloc(2), 22050)])).toBeNull();
+    expect(concatWavs([Buffer.from("nope")])).toBeNull();
+    expect(concatWavs([])).toBeNull();
   });
 
   test("pcmRms", () => {
